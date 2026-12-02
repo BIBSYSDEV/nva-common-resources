@@ -587,13 +587,14 @@ Resources:
   # and function. Its NAT gateway has a public subnet of its own in zone a, so outbound traffic
   # stays in a database zone and leaves from an address of its own, not the static IP above.
   # Never change a zone or a range: a new zone fails the update, while a new range succeeds but
-  # leaves nva-uac's network interfaces in the old subnet with no route out.
+  # leaves nva-uac's network interfaces in the old subnet with no route out. The ranges are blocks
+  # 30 to 32 of the VPC's range split into /24s: 10.192.30.0/24 to 10.192.32.0/24 by default.
   UacPrivateSubnetA:
     Type: AWS::EC2::Subnet
     Condition: HasUacNetwork
     Properties:
       VpcId: !Ref VPC
-      CidrBlock: 10.192.30.0/24
+      CidrBlock: !Select ["30", !Cidr [!Ref VpcCIDR, "256", "8"]]
       AvailabilityZone: !Sub ${AWS::Region}a
       MapPublicIpOnLaunch: false
       Tags:
@@ -604,7 +605,7 @@ Resources:
     Condition: HasUacNetwork
     Properties:
       VpcId: !Ref VPC
-      CidrBlock: 10.192.31.0/24
+      CidrBlock: !Select ["31", !Cidr [!Ref VpcCIDR, "256", "8"]]
       AvailabilityZone: !Sub ${AWS::Region}b
       MapPublicIpOnLaunch: false
       Tags:
@@ -615,7 +616,7 @@ Resources:
     Condition: HasUacNetwork
     Properties:
       VpcId: !Ref VPC
-      CidrBlock: 10.192.32.0/24
+      CidrBlock: !Select ["32", !Cidr [!Ref VpcCIDR, "256", "8"]]
       AvailabilityZone: !Sub ${AWS::Region}a
       MapPublicIpOnLaunch: false
       Tags:
