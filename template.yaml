@@ -144,6 +144,10 @@ Conditions:
     Fn::Equals:
       - !Ref UseBackup
       - 'true'
+  # Temporary: nva-uac's network is created one environment at a time. Add the environment here
+  # before nva-uac's data tier is deployed there; an environment that is not listed gets none of
+  # it. Remove the condition when every environment is listed.
+  HasUacNetwork: !Equals [ !Ref EnvironmentName, sandbox ]
 
 Resources:
 
@@ -578,6 +582,99 @@ Resources:
       GroupName: !Sub nva-${EnvironmentName}-static-ip-sg
       GroupDescription: "Security group with no ingress rule for static IP"
       VpcId: !Ref VPC
+
+  # nva-uac's network (nva-uac ADR 0007): private subnets in zones a and b for its database, proxy
+  # and function. Its NAT gateway has a public subnet of its own in zone a, so outbound traffic
+  # stays in a database zone and leaves from an address of its own, not the static IP above.
+  # Never change a zone or a range: a new zone fails the update, while a new range succeeds but
+  # leaves nva-uac's network interfaces in the old subnet with no route out. The ranges are blocks
+  # 30 to 32 of the VPC's range split into /24s: 10.192.30.0/24 to 10.192.32.0/24 by default.
+  UacPrivateSubnetA:
+    Type: AWS::EC2::Subnet
+    Condition: HasUacNetwork
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: !Select ["30", !Cidr [!Ref VpcCIDR, "256", "8"]]
+      AvailabilityZone: !Sub ${AWS::Region}a
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub nva-${EnvironmentName}-uac-private-subnet-a
+  UacPrivateSubnetB:
+    Type: AWS::EC2::Subnet
+    Condition: HasUacNetwork
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: !Select ["31", !Cidr [!Ref VpcCIDR, "256", "8"]]
+      AvailabilityZone: !Sub ${AWS::Region}b
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub nva-${EnvironmentName}-uac-private-subnet-b
+  UacPublicSubnet:
+    Type: AWS::EC2::Subnet
+    Condition: HasUacNetwork
+    Properties:
+      VpcId: !Ref VPC
+      CidrBlock: !Select ["32", !Cidr [!Ref VpcCIDR, "256", "8"]]
+      AvailabilityZone: !Sub ${AWS::Region}a
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: !Sub nva-${EnvironmentName}-uac-public-subnet
+  UacPublicSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: HasUacNetwork
+    Properties:
+      RouteTableId: !Ref PublicRouteTable
+      SubnetId: !Ref UacPublicSubnet
+  UacNatGatewayEIP:
+    Type: AWS::EC2::EIP
+    Condition: HasUacNetwork
+    DeletionPolicy: RetainExceptOnCreate
+    UpdateReplacePolicy: Retain
+    DependsOn: InternetGatewayAttachment
+    Properties:
+      Domain: vpc
+      Tags:
+        - Key: Name
+          Value: !Sub nva-${EnvironmentName}-uac-nat-eip
+  UacNatGateway:
+    Type: AWS::EC2::NatGateway
+    Condition: HasUacNetwork
+    Properties:
+      AllocationId: !GetAtt UacNatGatewayEIP.AllocationId
+      SubnetId: !Ref UacPublicSubnet
+      Tags:
+        - Key: Name
+          Value: !Sub nva-${EnvironmentName}-uac-nat
+  UacPrivateRouteTable:
+    Type: AWS::EC2::RouteTable
+    Condition: HasUacNetwork
+    Properties:
+      VpcId: !Ref VPC
+      Tags:
+        - Key: Name
+          Value: !Sub nva-${EnvironmentName}-uac-private-routes
+  UacDefaultPrivateRoute:
+    Type: AWS::EC2::Route
+    Condition: HasUacNetwork
+    Properties:
+      RouteTableId: !Ref UacPrivateRouteTable
+      DestinationCidrBlock: 0.0.0.0/0
+      NatGatewayId: !Ref UacNatGateway
+  UacPrivateSubnetARouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: HasUacNetwork
+    Properties:
+      RouteTableId: !Ref UacPrivateRouteTable
+      SubnetId: !Ref UacPrivateSubnetA
+  UacPrivateSubnetBRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Condition: HasUacNetwork
+    Properties:
+      RouteTableId: !Ref UacPrivateRouteTable
+      SubnetId: !Ref UacPrivateSubnetB
 
   #============================== Static HTML hosting ======================
 
@@ -1019,6 +1116,33 @@ Resources:
       Name: "/NVA/EIP/SecurityGroup/GroupId"
       Type: String
       Value: !GetAtt StaticIpSecurityGroup.GroupId
+
+  UacPrivateSubnetIdsParam:
+    Type: AWS::SSM::Parameter
+    Condition: HasUacNetwork
+    Properties:
+      Description: nva-uac's private subnets, in the order of /NVA/EIP/UAC/AvailabilityZones
+      Name: "/NVA/EIP/UAC/PrivateSubnetIds"
+      Type: StringList
+      Value: !Join [",", [!Ref UacPrivateSubnetA, !Ref UacPrivateSubnetB]]
+
+  UacAvailabilityZonesParam:
+    Type: AWS::SSM::Parameter
+    Condition: HasUacNetwork
+    Properties:
+      Description: The availability zones of nva-uac's private subnets, in the same order
+      Name: "/NVA/EIP/UAC/AvailabilityZones"
+      Type: StringList
+      Value: !Join [",", [!GetAtt UacPrivateSubnetA.AvailabilityZone, !GetAtt UacPrivateSubnetB.AvailabilityZone]]
+
+  UacNatGatewayEIPParam:
+    Type: AWS::SSM::Parameter
+    Condition: HasUacNetwork
+    Properties:
+      Description: The outbound address of nva-uac's NAT gateway
+      Name: "/NVA/EIP/UAC/PublicIp"
+      Type: String
+      Value: !GetAtt UacNatGatewayEIP.PublicIp
 
 
   StaticHtmlBucketNameParameter:
