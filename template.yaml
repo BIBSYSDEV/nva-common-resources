@@ -147,7 +147,9 @@ Conditions:
   # Temporary: nva-uac's network is created one environment at a time. Add the environment here
   # before nva-uac's data tier is deployed there; an environment that is not listed gets none of
   # it. Remove the condition when every environment is listed.
-  HasUacNetwork: !Equals [ !Ref EnvironmentName, sandbox ]
+  HasUacNetwork: !Or
+    - !Equals [ !Ref EnvironmentName, sandbox ]
+    - !Equals [ !Ref EnvironmentName, dev ]
 
 Resources:
 
